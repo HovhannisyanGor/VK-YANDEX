@@ -1,0 +1,5 @@
+playwright==1.66.0
+yandex-music==3.2.3
+requests==2.34.2
+RapidFuzz==3.14.7
+rich==15.0.0

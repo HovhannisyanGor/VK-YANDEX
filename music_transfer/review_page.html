@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Спорные треки VK · ручная проверка</title>
+<style>
+:root {font: 16px/1.5 system-ui,sans-serif; color:#172331; background:#f6f7f9; color-scheme:light}
+body {max-width:950px; margin:0 auto; padding:24px}
+header {margin-bottom:20px}
+h1 {font-size:clamp(1.7rem,4vw,2.4rem); line-height:1.2; margin:0 0 10px}
+header p {margin:6px 0}
+.toolbar, .row-actions {display:flex; align-items:center; flex-wrap:wrap; gap:8px 14px}
+.toolbar {margin-top:14px}
+.review-controls {position:sticky; top:0; z-index:1; padding:9px 0 2px; background:#f6f7f9; border-bottom:1px solid #dfe4ea}
+.review-controls .toolbar {margin:0}
+.review-controls .status {margin:4px 0}
+input[type="search"],button {font:inherit; border:1px solid #aebdcb; border-radius:6px; background:white; padding:6px 9px; max-width:100%}
+button {cursor:pointer; color:#172331}
+button:disabled {color:#576878; opacity:.7; cursor:default}
+.primary {background:#164c92; color:white; border-color:#164c92}
+.status {min-height:1.5em}
+.track {padding:14px 18px; margin:12px 0; border:1px solid #dfe4ea; border-radius:10px; background:#fff; scroll-margin-top:96px}
+h2 {font-size:1.16rem; margin:0; overflow-wrap:anywhere}
+.position {display:inline-block; min-width:55px; margin-right:12px}
+.source,.search {margin:4px 0}
+.source,.candidate span,.candidate small {color:#43566c; overflow-wrap:anywhere}
+a {color:#13498b}
+:focus-visible {outline:2px solid #295fac; outline-offset:3px}
+fieldset {border:0; margin:0; padding:0; min-width:0}
+.candidates {list-style:none; margin:8px 0; padding:0}
+.candidate {border-top:1px solid #e8edf2; padding:8px 6px}
+.candidate:has(input:checked) {background:#edf5ff; border-radius:6px}
+.candidate span,.candidate small {display:block}
+.choice {display:inline-flex; align-items:center; gap:6px; cursor:pointer; padding:2px 0}
+.choice input {accent-color:#164c92}
+.row-actions {border-top:1px solid #e8edf2; padding-top:8px; margin-top:8px}
+.reset {padding:3px 8px; font-size:.875rem}
+summary {cursor:pointer; color:#43566c; width:fit-content}
+.sr-only {position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; border:0}
+@media(max-width:540px) {body {padding:14px} .track {padding:10px 12px; scroll-margin-top:138px}}
+</style>
+</head>
+<body>
+<main data-report-id="@@REPORT_ID@@">
+<header>
+<h1>@@COUNT@@ спорных треков из VK</h1>
+<p>Выберите один вариант для трека или отметьте «Пропустить». Номера соответствуют строкам исходной выгрузки VK.</p>
+<p>В первую очередь показаны результаты dry-run с оценкой от 65 из 100. Всего вариантов — @@RESULTS@@.</p>
+<div class="toolbar">
+<label>Найти трек <input id="query" type="search" placeholder="Номер, название или исполнитель"></label>
+<a href="ambiguous.csv">CSV</a><a href="report.html">Полный отчёт</a>
+</div>
+</header>
+<div class="review-controls">
+<div class="toolbar">
+<button type="button" class="primary" id="save">Сохранить выбор</button>
+<button type="button" id="restore">Загрузить JSON</button>
+<input type="file" id="load" accept="application/json,.json" hidden>
+<span id="counts" aria-live="polite"></span>
+</div>
+<p id="status" class="status" role="status"></p>
+</div>
+@@CARDS@@
+</main>
+<script>
+const reportId = document.querySelector('main').dataset.reportId;
+const storageKey = 'vk-yandex-review:' + reportId;
+const format = 'vk-yandex-review';
+const cards = Array.from(document.querySelectorAll('article.track'));
+const cardsByRow = new Map(cards.map(card => [Number(card.dataset.row), card]));
+const query = document.getElementById('query');
+const counts = document.getElementById('counts');
+const notice = document.getElementById('status');
+const fileInput = document.getElementById('load');
+
+function selected(card) {
+    return card.querySelector('input[type="radio"]:checked');
+}
+
+function snapshot() {
+    const choices = [];
+    for (const card of cards) {
+        const input = selected(card);
+        if (!input) continue;
+        const choice = {
+            vk_row: Number(card.dataset.row),
+            vk_id: card.dataset.sourceId || null,
+            action: input.dataset.action,
+        };
+        if (choice.action === 'choose') {
+            choice.yandex_id = input.dataset.trackId;
+            choice.yandex_album_id = input.dataset.albumId || null;
+        }
+        choices.push(choice);
+    }
+    return {format, version: 1, report_id: reportId, choices};
+}
+
+function restore(data) {
+    if (!data || data.format !== format || data.version !== 1 || data.report_id !== reportId
+            || !Array.isArray(data.choices)) return false;
+    const inputs = new Map();
+    for (const choice of data.choices) {
+        if (!choice || inputs.has(choice.vk_row)) return false;
+        const card = cardsByRow.get(choice.vk_row);
+        if (!card || (card.dataset.sourceId || null) !== choice.vk_id) return false;
+        const input = Array.from(card.querySelectorAll('input[type="radio"]')).find(option =>
+            choice.action === option.dataset.action
+            && (choice.action === 'skip' || (choice.yandex_id === option.dataset.trackId
+                && choice.yandex_album_id === (option.dataset.albumId || null)))
+        );
+        if (!input) return false;
+        inputs.set(choice.vk_row, input);
+    }
+    for (const card of cards) {
+        const current = selected(card);
+        if (current) current.checked = false;
+    }
+    for (const input of inputs.values()) {
+        input.checked = true;
+        const details = input.closest('details');
+        if (details) details.open = true;
+    }
+    return true;
+}
+
+function refresh() {
+    const text = query.value.toLocaleLowerCase().trim();
+    let shown = 0;
+    for (const card of cards) {
+        card.hidden = !card.textContent.toLocaleLowerCase().includes(text);
+        if (!card.hidden) shown++;
+        card.querySelector('.reset').disabled = !selected(card);
+    }
+    const choices = snapshot().choices;
+    const skipped = choices.filter(choice => choice.action === 'skip').length;
+    counts.textContent = 'Отмечено ' + choices.length + ' из ' + cards.length
+        + ' · выбрано ' + (choices.length - skipped) + ' · пропущено ' + skipped
+        + (text ? ' · показано ' + shown : '');
+}
+
+function persist() {
+    try {
+        localStorage.setItem(storageKey, JSON.stringify(snapshot()));
+        return true;
+    } catch {
+        return false;
+    }
+}
+
+function onChoiceChange() {
+    refresh();
+    notice.textContent = persist()
+        ? 'Выбор сохранён в этом браузере.'
+        : 'Сохраните выбор в JSON, чтобы продолжить позже.';
+}
+
+for (const card of cards) {
+    card.addEventListener('change', onChoiceChange);
+    card.querySelector('.reset').addEventListener('click', () => {
+        const current = selected(card);
+        if (current) current.checked = false;
+        onChoiceChange();
+    });
+}
+
+query.addEventListener('input', refresh);
+document.getElementById('save').addEventListener('click', () => {
+    persist();
+    const file = new Blob([JSON.stringify(snapshot(), null, 2) + '\n'], {type: 'application/json'});
+    const url = URL.createObjectURL(file);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = 'vk_yandex_review_choices.json';
+    document.body.append(anchor);
+    anchor.click();
+    anchor.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 30000);
+    notice.textContent = 'Выбор подготовлен к скачиванию в JSON.';
+});
+
+document.getElementById('restore').addEventListener('click', () => fileInput.click());
+fileInput.addEventListener('change', async () => {
+    const file = fileInput.files[0];
+    fileInput.value = '';
+    if (!file) return;
+    try {
+        const data = JSON.parse(await file.text());
+        if (!restore(data)) throw new Error('incompatible choices');
+        refresh();
+        persist();
+        notice.textContent = 'Выбор загружен из JSON.';
+    } catch {
+        notice.textContent = 'Этот JSON не подходит к открытому отчёту. Текущий выбор сохранён.';
+    }
+});
+
+try {
+    const draft = localStorage.getItem(storageKey);
+    if (draft && restore(JSON.parse(draft))) notice.textContent = 'Выбор восстановлен из браузера.';
+} catch {
+    // Файл JSON остаётся доступен, если хранилище браузера отключено.
+}
+refresh();
+</script>
+</body>
+</html>
